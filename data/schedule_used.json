@@ -1,0 +1,437 @@
+{
+  "n_list": [
+    3,
+    4,
+    7,
+    8,
+    11,
+    12,
+    15,
+    16,
+    19,
+    20,
+    23,
+    24,
+    27,
+    28,
+    31,
+    32,
+    35,
+    36,
+    39,
+    40,
+    43,
+    44,
+    47,
+    48,
+    51,
+    52,
+    55,
+    56,
+    59,
+    60,
+    63,
+    64,
+    67,
+    68,
+    71,
+    72,
+    75,
+    76,
+    79,
+    80,
+    83,
+    84,
+    87,
+    88,
+    91,
+    92,
+    95,
+    96,
+    99,
+    100
+  ],
+  "methods": [
+    "pt_ti",
+    "pt_fep",
+    "wl"
+  ],
+  "partition": {
+    "pt_ti": [
+      {
+        "n_max": 28,
+        "ns": [
+          3,
+          4,
+          7,
+          8,
+          11,
+          12,
+          15,
+          16,
+          19,
+          20,
+          23,
+          24,
+          27,
+          28
+        ],
+        "params": {
+          "K": 48,
+          "n_sweeps": 50000,
+          "beta_max": 25.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 60,
+        "ns": [
+          31,
+          32,
+          35,
+          36,
+          39,
+          40,
+          43,
+          44,
+          47,
+          48,
+          51,
+          52,
+          55,
+          56,
+          59,
+          60
+        ],
+        "params": {
+          "K": 96,
+          "n_sweeps": 70000,
+          "beta_max": 25.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 80,
+        "ns": [
+          63,
+          64,
+          67,
+          68,
+          71,
+          72,
+          75,
+          76,
+          79,
+          80
+        ],
+        "params": {
+          "K": 96,
+          "n_sweeps": 333000,
+          "beta_max": 25.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 100,
+        "ns": [
+          83,
+          84,
+          87,
+          88,
+          91,
+          92,
+          95,
+          96,
+          99,
+          100
+        ],
+        "params": {
+          "K": 96,
+          "n_sweeps": 1585000,
+          "beta_max": 25.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      }
+    ],
+    "pt_fep": [
+      {
+        "n_max": 28,
+        "ns": [
+          3,
+          4,
+          7,
+          8,
+          11,
+          12,
+          15,
+          16,
+          19,
+          20,
+          23,
+          24,
+          27,
+          28
+        ],
+        "params": {
+          "M": 48,
+          "n_sweeps": 50000,
+          "beta_max": 12.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 60,
+        "ns": [
+          31,
+          32,
+          35,
+          36,
+          39,
+          40,
+          43,
+          44,
+          47,
+          48,
+          51,
+          52,
+          55,
+          56,
+          59,
+          60
+        ],
+        "params": {
+          "M": 48,
+          "n_sweeps": 50000,
+          "beta_max": 12.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 80,
+        "ns": [
+          63,
+          64,
+          67,
+          68,
+          71,
+          72,
+          75,
+          76,
+          79,
+          80
+        ],
+        "params": {
+          "M": 48,
+          "n_sweeps": 172000,
+          "beta_max": 12.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 100,
+        "ns": [
+          83,
+          84,
+          87,
+          88,
+          91,
+          92,
+          95,
+          96,
+          99,
+          100
+        ],
+        "params": {
+          "M": 48,
+          "n_sweeps": 690000,
+          "beta_max": 12.0,
+          "ladder_power": 1.5,
+          "n_local_per_sweep": "10n",
+          "burn_in_frac": 0.3,
+          "thinning": 50,
+          "seeds": [
+            42,
+            12345,
+            67890,
+            11111,
+            33333
+          ],
+          "runs_per_seed": 4,
+          "save_samples": false
+        }
+      }
+    ],
+    "wl": [
+      {
+        "n_max": 80,
+        "ns": [
+          3,
+          4,
+          7,
+          8,
+          11,
+          12,
+          15,
+          16,
+          19,
+          20,
+          23,
+          24,
+          27,
+          28,
+          31,
+          32,
+          35,
+          36,
+          39,
+          40,
+          43,
+          44,
+          47,
+          48,
+          51,
+          52,
+          55,
+          56,
+          59,
+          60,
+          63,
+          64,
+          67,
+          68,
+          71,
+          72,
+          75,
+          76,
+          79,
+          80
+        ],
+        "params": {
+          "width": 12,
+          "overlap": 4,
+          "flat_frac": 0.9,
+          "check_sweeps": 300,
+          "lnf_final": 1e-07,
+          "descend_budget": 0,
+          "max_steps": 4000000000,
+          "walkers": 32,
+          "base_seed": 20260523,
+          "seed_stride": 1009,
+          "save_samples": false
+        }
+      },
+      {
+        "n_max": 100,
+        "ns": [
+          83,
+          84,
+          87,
+          88,
+          91,
+          92,
+          95,
+          96,
+          99,
+          100
+        ],
+        "params": {
+          "width": 20,
+          "overlap": 8,
+          "flat_frac": 0.9,
+          "check_sweeps": 300,
+          "lnf_final": 1e-07,
+          "descend_budget": 0,
+          "max_steps": 4000000000,
+          "walkers": 32,
+          "base_seed": 20260523,
+          "seed_stride": 1009,
+          "save_samples": false
+        }
+      }
+    ]
+  }
+}

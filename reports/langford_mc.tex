@@ -1,0 +1,1220 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{geometry}
+\usepackage{graphicx}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\setlength{\LTcapwidth}{\textwidth}
+\setlength{\emergencystretch}{2em}
+\geometry{margin=25mm}
+
+\title{Monte Carlo Estimation of Langford Numbers up to $n = 100$\\
+and Their Asymptotic Growth}
+\author{Kenji Nagamatsu\\ \normalsize\url{https://github.com/nagamatz/langford_mc}}
+\date{}
+
+\newcommand{\linf}{\ell_\infty}
+\newcommand{\minn}{n_{\min}}
+\newcommand{\PTTI}{PT-TI}
+\newcommand{\PTFEP}{PT-FEP}
+\newcommand{\WL}{WL}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We estimate the logarithmic asymptotic coefficient
+$\ell(n) = (\ln n! - \ln L(n))/n$ of the number $L(n)$ of Langford pairings
+up to $n = 100$ with three Monte Carlo methods based on different principles:
+replica-exchange Monte Carlo combined with thermodynamic integration (\PTTI),
+replica-exchange Monte Carlo combined with free-energy perturbation (\PTFEP),
+and a chained-window Wang--Landau method (\WL).
+\PTTI{} and \PTFEP{} differ in both the configuration representation and the energy
+function, and \WL{} differs in the principle of the estimator, so agreement among
+the three is a test against method-dependent systematic errors.
+For $n \le 28$, where exact values are known, \PTTI{} and \PTFEP{} agree with the exact
+values of OEIS A014552 within statistical error, while \WL{} shows signs of a small
+positive bias in $\ln L$.
+For $31 \le n \le 100$, where no peer-reviewed exact values exist, the three methods
+remain mutually consistent; at $n = 31$ they also agree with a recently reported exact
+value within statistical error. We obtain $\ell(100) = 0.66900 \pm 0.00009$
+(weighted mean of the three methods).
+Fitting five finite-size correction models to these estimates with two statistical
+approaches, hierarchical Bayesian inference and weighted nonlinear least squares,
+we estimate the limit as $\linf \approx 0.664 \pm 0.003$
+(including the spread across models).
+This value is stable, within the spread across models, against changes in the
+functional form of the correction, the statistical approach, and the smallest $n$
+used in the fit ($\minn \in \{15, 31\}$).
+The programs and all Monte Carlo results are publicly available.
+Random seeds are derived deterministically, so each computational unit is reproduced
+bit for bit in the same execution environment; in other environments, the results are
+expected to agree within statistical error.
+\end{abstract}
+
+% ======================================================================
+\section{Introduction}
+% ======================================================================
+
+A Langford sequence is an arrangement of the $2n$ numbers $1, 1, 2, 2, \dots, n, n$
+in a row such that exactly $k$ numbers lie between the two occurrences of each
+$k$~\cite{langford1958}.
+For example, for $n = 3$ the only one, up to reversal, is $2\,3\,1\,2\,1\,3$.
+We write $L(n)$ for the number of Langford sequences counted up to reversal.
+It is known that $L(n) > 0$ if and only if $n \equiv 0$ or $3 \pmod 4$~\cite{davies1959}.
+Exact values of $L(n)$ are known up to $n = 28$~\cite{oeis,assarpour2017}.
+However, the cost of the known exact enumeration methods grows exponentially with $n$,
+and no peer-reviewed exact values are known beyond this range.
+Recently, an exact value
+$L(31) = 5\,894\,683\,902\,597\,484\,486\,903\,808$ was reported in a public
+repository~\cite{jourdelune2026}.
+Since it has not yet been peer reviewed or listed in the OEIS, we use it only as a
+reference value for validation, not in the extrapolation.
+Assarpour et al.~\cite{assarpour2017} proposed approximate counting by
+replica-exchange Monte Carlo and reported
+$L(31) \approx 5.3\times10^{24}$ and $L(32) \approx 8.8\times10^{25}$.
+
+To characterize the growth of $L(n)$, this paper considers
+\begin{equation}
+  \ell(n) = \frac{\ln\Gamma(n+1) - \ln L(n)}{n},
+  \qquad\text{that is,}\qquad
+  L(n) = n!\, e^{-n\,\ell(n)}.
+  \label{eq:ell}
+\end{equation}
+If $\ell(n)$ converges to a constant $\linf$ as $n \to \infty$, then
+$\ln L(n) = \ln n! - \linf n + o(n)$, which determines the growth of $L(n)$ on a
+logarithmic scale.
+The exact values for $n \le 28$ alone, however, have too few points over too narrow a
+range to determine the form of the finite-size corrections, and cannot pin down
+$\linf$ precisely.
+Values of $\ell(n)$ at larger $n$ are therefore needed.
+
+In this paper we express $L(n)$ as ``the number of configurations with zero energy''
+and estimate $\ln L(n)$ with Monte Carlo methods for estimating partition functions
+in statistical mechanics.
+Our contributions are threefold.
+\begin{enumerate}
+  \item We implement three estimators based on different principles
+        (\PTTI, \PTFEP, \WL) and estimate $\ln L(n)$ independently for every valid
+        order $n = 3, \dots, 100$
+        (\S\ref{sec:method}, \S\ref{sec:results}).
+  \item We set the hyperparameters of each estimator per range of $n$ from
+        preliminary experiments and fixed them before the production run.
+        We then verify the soundness of each estimate with diagnostics
+        (\S\ref{sec:experiment}).
+  \item We extrapolate the resulting $\ell(n)$ with five finite-size models and two
+        statistical approaches, and estimate the limit $\linf$ together with its
+        systematic uncertainty
+        (\S\ref{sec:extrap}).
+\end{enumerate}
+
+% ======================================================================
+\section{Problem formulation}
+\label{sec:problem}
+% ======================================================================
+
+All three methods in this paper use a finite configuration space $\Omega$ and an
+energy function $E:\Omega\to\{0,1,\dots\}$.
+$E$ is chosen so that the configurations of zero energy correspond exactly to Langford
+sequences.
+We write the density of states as $g(E) = |\{\omega\in\Omega : E(\omega) = E\}|$ and
+the partition function as
+\begin{equation}
+  Z(\beta) = \sum_{\omega\in\Omega} e^{-\beta E(\omega)} = \sum_{E} g(E)\, e^{-\beta E}.
+\end{equation}
+The value $Z(0) = |\Omega|$ is the size of the configuration space and can be computed
+exactly by combinatorics, while $Z(\infty) = g(0)$ is the number of ground states.
+
+A Langford sequence always differs from its reversal.
+Indeed, in a sequence invariant under reversal, the two occurrences of each $k$ lie
+symmetrically about the center, at positions $p$ and $2n+1-p$, so their distance
+$2n+1-2p$ is odd.
+Since this distance must equal $k+1$, every $k$ would be even, a contradiction for
+$k = 1$.
+The number of ground states is therefore $g(0) = 2L(n)$, and
+\begin{equation}
+  \ln L(n) = \ln Z(0) + \ln\frac{Z(\infty)}{Z(0)} - \ln 2.
+  \label{eq:lnL}
+\end{equation}
+All three methods estimate the logarithm of the ratio $Z(\infty)/Z(0)$.
+We use the following two configuration spaces.
+
+\paragraph{Representation A (sequence representation).}
+$\Omega_A$ is the set of all permutations of the multiset $\{1,1,2,2,\dots,n,n\}$,
+with $|\Omega_A| = (2n)!/2^n$.
+Let $p_k < q_k$ be the positions of the two occurrences of the value $k$; the energy is
+\begin{equation}
+  E_A = \#\{\, k : q_k - p_k \ne k+1 \,\},
+\end{equation}
+the number of values violating the distance condition ($0 \le E_A \le n$).
+A local move picks two positions uniformly at random and swaps them if they hold
+different values.
+The energy change of this move is computed in $O(1)$ from the two values involved.
+\PTTI{} and \WL{} use this representation.
+
+\paragraph{Representation B (placement representation).}
+We regard the two copies of $k$ as occupying the two cells $\{s_k, s_k+k+1\}$, which
+start at position $s_k$ and are $k+1$ apart.
+$\Omega_B$ is the set of all tuples $(s_1,\dots,s_n)$ in which each
+$s_k \in \{0, \dots, 2n-k-2\}$ is chosen independently from $2n-k-1$ options
+(this is the representation used in the approximate counting of
+Assarpour et al.~\cite{assarpour2017}).
+Then
+\begin{equation}
+  |\Omega_B| = \prod_{k=1}^{n}(2n-k-1) = \frac{(2n-2)!}{(n-2)!}.
+\end{equation}
+The placement representation allows several pairs to occupy the same cell.
+The energy $E_B$ is the number of the $2n$ cells occupied by no pair.
+Since $2n$ occupations are distributed over $2n$ cells,
+$E_B = 0$ is equivalent to every cell being occupied exactly once.
+Configurations with $E_B = 0$ are therefore in one-to-one correspondence with Langford
+sequences.
+A local move picks a value $k$ uniformly at random and redraws its start position
+uniformly.
+\PTFEP{} uses this representation.
+
+In representation A every configuration is correct with respect to the multiplicity of
+values, whereas in representation B every configuration satisfies the distance
+conditions.
+In other words, the two representations each relax a different one of the two
+constraints that define a Langford sequence.
+Their energy landscapes and sampling difficulties therefore differ, and agreement
+between \PTTI{} and \PTFEP{} is a test beyond mere recomputation.
+
+% ======================================================================
+\section{Estimators}
+\label{sec:method}
+% ======================================================================
+
+\subsection{Replica-exchange Monte Carlo}
+\label{sec:pt}
+
+Both \PTTI{} and \PTFEP{} use replica-exchange Monte Carlo
+(parallel tempering)~\cite{swendsen1986,hukushima1996} to sample the equilibrium
+distributions $\pi_\beta(\omega) \propto e^{-\beta E(\omega)}$ at several inverse
+temperatures $0 = \beta_0 < \beta_1 < \dots < \beta_{K} = \beta_{\max}$
+($K+1$ temperatures; for \PTFEP{} we write $M = K+1$).
+The inverse temperatures lie on the power-law grid
+\begin{equation}
+  \beta_k = \beta_{\max} \left(\frac{k}{K}\right)^{1.5}, \qquad k = 0, 1, \dots, K,
+\end{equation}
+which is coarse on the low-temperature side (large $\beta$) and fine on the
+high-temperature side.
+One sweep consists of two operations.
+First, $10n$ local Metropolis moves are applied to each replica.
+Then, for every pair of adjacent inverse temperatures $(k, k+1)$, the replicas are
+exchanged with probability $\min\{1, \exp[(\beta_{k+1}-\beta_k)(E_{k+1}-E_k)]\}$.
+The first 30\% of the sweeps of each run are discarded as thermalization, and the rest
+are used for measurement.
+
+\subsection{\PTTI: thermodynamic integration}
+
+From $\partial_\beta \ln Z(\beta) = -\langle E\rangle_\beta$, thermodynamic
+integration~\cite{kirkwood1935} gives
+\begin{equation}
+  \ln Z(\beta_{\max}) = \ln Z(0) - \int_0^{\beta_{\max}} \langle E\rangle_\beta \, d\beta.
+  \label{eq:ti}
+\end{equation}
+For each replica in representation A, the energy is averaged over every sweep of the
+measurement period to obtain $\langle E\rangle_{\beta_k}$.
+The integral is evaluated from these values with Simpson's rule based on piecewise
+quadratic interpolation on the non-uniform grid (when the number of intervals is odd,
+the last interval is treated with the trapezoidal rule).
+Since $Z(\infty) = Z(\beta_{\max})\,P_{\beta_{\max}}(E=0)$, replacing $Z(\infty)$ in
+Eq.~\eqref{eq:lnL} by $Z(\beta_{\max})$ introduces a positive bias in $\ln L$ of
+\begin{equation}
+  -\ln P_{\beta_{\max}}(E = 0) \approx P_{\beta_{\max}}(E > 0) \le \langle E\rangle_{\beta_{\max}}.
+\end{equation}
+We use $\beta_{\max} = 25$.
+In every run of the production computation, the mean energy of the coldest replica was
+at most $2\times10^{-5}$ (\S\ref{sec:diag}), so this bias is negligible compared with
+the statistical error.
+Another source of systematic error is the discretization error of the integral.
+To check it, the trapezoidal value is computed at the same time and can be compared with
+the Simpson value.
+
+\subsection{\PTFEP: free-energy perturbation}
+
+The ratio of partition functions between adjacent inverse temperatures is given by
+free-energy perturbation~\cite{zwanzig1954} as
+\begin{equation}
+  \frac{Z(\beta_{k+1})}{Z(\beta_k)} = \left\langle e^{-(\beta_{k+1}-\beta_k)E} \right\rangle_{\beta_k}.
+\end{equation}
+The ratio from the coldest temperature to absolute zero is
+$Z(\infty)/Z(\beta_{\max}) = P_{\beta_{\max}}(E = 0)$.
+Hence
+\begin{equation}
+  \ln L(n) = \ln Z(0) - \ln 2
+    + \sum_{k=0}^{M-2} \ln \left\langle e^{-(\beta_{k+1}-\beta_k)E} \right\rangle_{\beta_k}
+    + \ln P_{\beta_{\max}}(E = 0).
+  \label{eq:fep}
+\end{equation}
+\PTFEP{} uses $M$ inverse temperatures in representation B and estimates each
+expectation and $P_{\beta_{\max}}(E=0)$ by the sample mean over every sweep of the
+measurement period.
+Unlike \PTTI, Eq.~\eqref{eq:fep} involves no truncation at $\beta_{\max}$.
+Because the logarithm of a sample mean is taken, however, a negative bias (by Jensen's
+inequality) of the order of the inverse effective sample size within a run remains.
+Also, as $P_{\beta_{\max}}(E=0)$ becomes small, the variance of its estimate grows.
+
+\subsection{\WL: chained-window Wang--Landau method}
+
+\WL{} estimates the density of states $\ln g(E)$ of representation A directly with the
+Wang--Landau method~\cite{wang2001}.
+The energy range $[0, n]$ is divided into windows of width $w$ overlapping by $o$,
+$[0, w-1], [w-o, 2w-o-1], \dots$.
+A single walker processes the windows in order from high energy to low energy.
+\begin{enumerate}
+  \item \textbf{Entering a window.}
+    An annealing run, with the inverse temperature increased linearly from $1$ to $9$,
+    brings the energy of the current configuration down to the upper edge of the window
+    or below.
+    Each attempt has at most $500 \cdot 2n$ steps, and up to 7 attempts are made.
+    Because the final configuration of the previous window is carried over, each
+    lower-energy window starts from a configuration that reaches it more easily.
+  \item \textbf{Wang--Landau iteration within a window.}
+    Proposals that leave the window are rejected (reflecting boundaries).
+    Other proposals are accepted with probability
+    $\min\{1, g(E)/g(E')\}$.
+    At every step $\ln g(E)$ is incremented by $\ln f$ and the histogram $H(E)$ is
+    updated.
+    Flatness is checked every $300 \cdot 2n$ steps.
+    If the minimum of $H$ over visited bins is at least 90\% of its mean,
+    $\ln f$ is halved and $H$ is reset.
+    The window is regarded as converged once $\ln f \le 10^{-7}$.
+  \item \textbf{Stitching and normalization.}
+    Taking the lowest-energy window as the reference, the windows are joined in order
+    from low energy, matching each window's constant by the mean difference of $\ln g$
+    over the visited bins in the overlap.
+    Finally, $g$ is normalized by $\sum_E g(E) = (2n)!/2^n$, giving
+    $\ln L(n) = \ln g(0) - \ln 2$.
+\end{enumerate}
+A walker is regarded as invalid and excluded from the aggregation if
+(i) entering any window failed or any window did not converge within $4\times10^{9}$
+steps,
+(ii) fewer than 2 visited bins were in the overlap of any stitch, or
+(iii) the resulting $\ell(n)$ lies outside the physically plausible range $[0.4, 1.0]$.
+
+\subsection{Statistical errors}
+\label{sec:se}
+
+For each order $n$ and each method we run several independent computational units
+(hereafter, units).
+For \PTTI{} and \PTFEP{} a unit is one replica-exchange run; for \WL{} it is one walker.
+With $x_i = \widehat{\ln L}_i$ the estimate of unit $i$, over the $N$ finite values we set
+\begin{equation}
+  \overline{x} = \frac{1}{N}\sum_i x_i, \quad
+  s^2 = \frac{1}{N-1}\sum_i (x_i - \overline{x})^2, \quad
+  \mathrm{SE}(\ln L) = \frac{s}{\sqrt{N}}, \quad
+  \mathrm{SE}(\ell) = \frac{\mathrm{SE}(\ln L)}{n}.
+\end{equation}
+Each unit starts from an independent random seed, so the statistical error follows from
+the scatter among units without estimating the autocorrelation within a run explicitly.
+This SE does not, however, include systematic errors common to all units
+(insufficient thermalization, integration discretization, bias of the estimator itself,
+and so on).
+Errors of this kind are assessed by comparing the methods with one another and with the
+known exact values (\S\ref{sec:results}).
+
+% ======================================================================
+\section{Experimental setup}
+\label{sec:experiment}
+% ======================================================================
+
+\subsection{Choosing the parameters from preliminary experiments}
+\label{sec:prelim}
+
+As $n$ grows, the estimates degrade through longer mixing times, lower replica-exchange
+acceptance rates, failure of \WL{} windows to converge, and so on.
+To deal with this, we ran the following three stages of preliminary experiments before
+the production run and chose the parameters per range of $n$.
+The chosen parameters were fixed before the production run started and were not
+changed after seeing its results.
+
+\paragraph{(1) Calibration (known range, $n \le 20$).}
+For $n \in \{7, 8, 11, 12, 15, 16, 19, 20\}$ we ran 4 runs each with
+$\{5,10,20\}\times10^4$ sweeps.
+The integrated autocorrelation time was obtained from the energy time series of each
+replica with Sokal's automatic windowing method~\cite{sokal1997}.
+The coldest replica remains in the ground state with zero variance, and the hottest
+replica mixes trivially fast, so we used the maximum $\tau(n)$ over all replicas with
+non-zero variance (the value at the intermediate temperature that limits mixing).
+The logarithm $\ln\tau$ was well described as linear in $n$:
+for $n\equiv0 \pmod 4$, $\ln\tau = 1.881 + 0.0779\,n$ ($R^2 = 0.999$) for \PTTI{} and
+$\ln\tau = 1.900 + 0.0694\,n$ ($R^2 = 0.998$) for \PTFEP{} ($\tau$ in sweeps).
+The fits for $n\equiv3 \pmod 4$ gave nearly the same values.
+The number of sweeps for each range was set to
+$N_{\mathrm{sweep}} = 2 \times 50 \times \tau(n_{\max})$, so that the effective sample
+size $N_{\mathrm{sweep}}/(2\tau)$ per run is 50 at the upper end $n_{\max}$ of the range
+(about 35 in the measurement period after the 30\% thermalization is discarded),
+with a floor of $5\times10^4$.
+
+\paragraph{(2) Feasibility test ($n = 28, 60, 80, 100$).}
+With a small budget of $3\times10^4$ sweeps we looked for signs of breakdown.
+With $K = 48$ fixed, the minimum adjacent-exchange acceptance of \PTTI{} dropped from
+$0.44$ ($n=28$) to $0.11$ ($n=100$).
+For \WL{} with window width $w=12$ and overlap $o=4$, all walkers were valid for
+$n \le 80$, but 5 of 8 were invalid at $n = 100$.
+
+\paragraph{(3) Tuning the structural parameters.}
+For \PTTI{} we examined $K \in \{48, 96, 144, 192\}$.
+The smallest $K$ giving a minimum acceptance of at least 0.2 was 48 at $n=60$
+(acceptance 0.237) and 96 at $n = 80, 100$ (acceptance 0.478, 0.425).
+Since the acceptance at $n = 60$ was close to the floor, we used $K = 96$ for the whole
+range $n \ge 31$ to leave a margin.
+
+For \PTFEP{} we examined combinations of $M \in \{32, 48, 64\}$ and
+$\beta_{\max} \in \{12, 20, 30, 40\}$.
+For $\beta_{\max} \ge 20$, $P(E=0)$ at the lowest temperature was 1 in every trial.
+In that case the last factor of Eq.~\eqref{eq:fep} carries no information, and the grid
+merely becomes coarser near its upper end.
+With $\beta_{\max} = 12$, $P(E=0)$ was below 1
+($0.995, 0.975, 0.927$ at $n = 28, 60, 100$), and the minimum acceptance was the
+highest for a given $M$ ($0.654$ at $n=60$, $M=48$).
+From these results we chose $M = 48$ and $\beta_{\max} = 12$.
+
+For \WL{} we looked for window shapes for which all walkers are valid at $n = 100$.
+Both $(w, o) = (12, 6)$ and $(20, 8)$ had an invalid rate of 0.
+Of these, we adopted $(20, 8)$ for $n \ge 83$: it takes less time per walker
+(73 versus 86 seconds) and has fewer windows (8 versus 16), which reduces the
+accumulation of stitching error.
+
+\subsection{Production run}
+
+Table~\ref{tab:schedule} summarizes the parameters of the production run.
+The orders are the 50 valid orders ($n \bmod 4 \in \{0, 3\}$) in $3 \le n \le 100$.
+For \PTTI{} and \PTFEP{} we ran 4 runs from each of the 5 base seeds
+$\{42, 12345, 67890, 11111, 33333\}$, i.e.\ 20 runs per $n$.
+For \WL{} we ran 32 walkers per $n$.
+In total there are 3600 units (1000 \PTTI, 1000 \PTFEP, 1600 \WL).
+
+\begin{table}[htbp]
+\centering
+\caption{Parameters of the production run. $K+1$ and $M$ are the numbers of inverse
+temperatures. Each range ends at $n_{\max}$, and the same values are used for every
+valid order in the range.}
+\label{tab:schedule}
+\small
+\begin{tabular}{l l l l l}
+\toprule
+ & $n \le 28$ & $31 \le n \le 60$ & $63 \le n \le 80$ & $83 \le n \le 100$ \\
+\midrule
+\PTTI{} $K$ & 48 & 96 & 96 & 96 \\
+\PTTI{} sweeps & $5.0\times10^4$ & $7.0\times10^4$ & $3.33\times10^5$ & $1.585\times10^6$ \\
+\PTFEP{} $M$ & 48 & 48 & 48 & 48 \\
+\PTFEP{} sweeps & $5.0\times10^4$ & $5.0\times10^4$ & $1.72\times10^5$ & $6.9\times10^5$ \\
+\WL{} $(w, o)$ & $(12, 4)$ & $(12, 4)$ & $(12, 4)$ & $(20, 8)$ \\
+\midrule
+\multicolumn{5}{l}{Common: \PTTI{} $\beta_{\max} = 25$, \PTFEP{} $\beta_{\max} = 12$,
+grid exponent 1.5, $10n$ local moves per sweep,}\\
+\multicolumn{5}{l}{\phantom{Common: }30\% thermalization, 20 runs per $n$ (\PTTI, \PTFEP),
+32 walkers per $n$ (\WL),}\\
+\multicolumn{5}{l}{\phantom{Common: }flatness 0.9, $\ln f_{\mathrm{final}} = 10^{-7}$.}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation and reproducibility}
+\label{sec:impl}
+
+The implementation is written in Python, and the MCMC kernels at the core of the
+computation are JIT-compiled to machine code with numba~\cite{lam2015}.
+Each unit runs sequentially within a single process.
+The units for all $n$ and all methods are submitted to a single process pool and run in
+parallel at the granularity of units.
+While long-running units at large $n$ remain, units at small $n$ run on idle cores,
+so computing resources are seldom idle.
+
+All random seeds are derived deterministically in the parent process.
+The seed of the $r$-th run ($r = 0,1,2,3$) of \PTTI{} and \PTFEP{} is the
+$(r+1)$-th 31-bit integer drawn from a Mersenne Twister initialized with the base seed
+$s$.
+The seed of the $w$-th walker of \WL{} is $20260523 + 1009\,w$.
+Because the random state inside numba's JIT-compiled functions is independent of the
+NumPy random state on the Python side, the seeds are set inside the JIT-compiled
+functions.
+As a result, the same $(\text{method}, n, \text{seed})$ always yields the same Markov
+chain.
+In the same execution environment, the $\ln L$ of each unit is reproduced bit for bit.
+The production run used Python 3.14.5, NumPy 2.4.6, and numba 0.65.1.
+With a different numba version or CPU, bit-for-bit reproduction is not guaranteed:
+the internal random number generator or the floating-point evaluation (for example, of
+the Metropolis acceptance probability) may differ, which can alter the Markov chain.
+The results are then expected to agree within statistical error.
+
+The programs and the results of all units are available in the public repository
+\url{https://github.com/nagamatz/langford_mc}.
+All Monte Carlo estimates of $\ln L(n)$ and $\ell(n)$ in this paper
+(\S\ref{sec:results}) can be recomputed by running
+\begin{center}
+\texttt{uv run langford\_mc --schedule data/production\_schedule\_v1.json --n-max 100}
+\end{center}
+with the bundled parameter file \texttt{data/production\_schedule\_v1.json} as input.
+The scripts for the preliminary experiments (\S\ref{sec:prelim}) and for the
+finite-size extrapolation (\S\ref{sec:extrap}) are not included in the repository;
+the extrapolation uses only the per-$n$ estimates bundled in
+\texttt{data/summary.json}, with the models and settings described in
+\S\ref{sec:extrap}.
+
+\subsection{Computational cost}
+
+Table~\ref{tab:timing} shows the mean run time per unit for each method.
+The total computing time was 437 CPU hours for \PTTI, 104 CPU hours for
+\PTFEP, and 21 CPU hours for \WL.
+The time of the PT methods jumps at the range boundaries where the number of sweeps is
+increased ($n = 31, 63, 83$).
+For $n \ge 63$, \PTFEP{} takes about $1/3$ to $1/5$ of the time of \PTTI, because it has
+about half as many inverse temperatures (48 versus 97) and fewer sweeps.
+\WL{} is about 3 to 60 times faster than the PT methods, depending on $n$ and the
+method compared, but its SE of $\ell$ is several times (up to about 10 times) larger.
+
+\begin{table}[htbp]
+\centering
+\caption{Mean run time per unit [s], measured while running several units in parallel
+on a MacBook Pro with an Apple M3 (8 cores: 4 performance and 4 efficiency cores).}
+\label{tab:timing}
+\begin{tabular}{r r r r}
+\toprule
+$n$ & \PTTI & \PTFEP & \WL \\
+\midrule
+7 & $6.8$ & $7.1$ & $0.2$ \\
+15 & $14.1$ & $15.2$ & $1.3$ \\
+28 & $28.6$ & $30.3$ & $5.2$ \\
+31 & $81.5$ & $32.2$ & $7.4$ \\
+48 & $147.4$ & $54.9$ & $20.8$ \\
+60 & $157.8$ & $63.3$ & $34.0$ \\
+63 & $762.4$ & $224.5$ & $36.1$ \\
+80 & $1318.9$ & $337.0$ & $82.3$ \\
+83 & $6347.2$ & $1373.8$ & $112.5$ \\
+100 & $6084.6$ & $1538.9$ & $160.5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ======================================================================
+\section{Results}
+\label{sec:results}
+% ======================================================================
+
+\subsection{Validation in the known range}
+\label{sec:oeis}
+
+Table~\ref{tab:oeis} compares the estimates for $n \le 28$ with the exact values from
+the OEIS (and, separately, $n = 31$ with the reference value), where $|z| = |\widehat{\ln L} - \ln L_{\mathrm{exact}}|/\mathrm{SE}$.
+Of the 42 comparisons, 36 have $|z| < 2$ and 41 have $|z| < 3$; the largest is
+$|z| = 3.32$ for \WL{} at $n = 7$.
+The per-method $\chi^2 = \sum z^2$ (14 degrees of freedom) is 10.2 for \PTTI{} and 18.3
+for \PTFEP, consistent with the statistical errors.
+For \WL{} it is larger, 30.1 ($p \approx 0.007$), and the weighted mean of the
+residuals in $\ln L$ is $+0.011 \pm 0.005$.
+Table~\ref{tab:L} shows the same comparison directly in terms of $L(n)$, using the
+weighted mean of the three methods: the estimates reproduce the exact values to within
+about 1\% for all $n \le 28$.
+At $n = 31$, the three methods agree with the reference value~\cite{jourdelune2026}
+with $|z| = 1.42$ (\PTTI), $1.27$ (\PTFEP), and $1.03$ (\WL); the weighted mean gives
+$\widehat{L}/L_{\mathrm{ref}} = 0.9966 \pm 0.0092$ ($z = -0.37$).
+This is a check in the range where we otherwise have no exact values, and it is not
+included in the $\chi^2$ above.
+The positive residual of \WL{} suggests that it may slightly overestimate $\ln L$ (that is, slightly
+underestimate $\ell$); the same tendency appears in \S\ref{sec:consistency}.
+
+\begin{table}[htbp]
+\centering
+\caption{Estimates of $\ln L(n)$, standard errors, and $|z|$ with respect to the exact
+values in the known range $n \le 28$.
+$^\dagger$Reference value for $n = 31$ from Ref.~\cite{jourdelune2026} (not peer reviewed).}
+\label{tab:oeis}
+\small
+\begin{tabular}{r r rrr rrr rrr}
+\toprule
+ & & \multicolumn{3}{c}{\PTTI} & \multicolumn{3}{c}{\PTFEP} & \multicolumn{3}{c}{\WL} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}
+$n$ & exact & estimate & SE & $|z|$ & estimate & SE & $|z|$ & estimate & SE & $|z|$ \\
+\midrule
+3 & $0.0000$ & $0.0006$ & $0.0012$ & $0.56$ & $0.0004$ & $0.0008$ & $0.45$ & $-0.0096$ & $0.0095$ & $1.01$ \\
+4 & $0.0000$ & $0.0011$ & $0.0028$ & $0.40$ & $0.0001$ & $0.0016$ & $0.05$ & $-0.0144$ & $0.0203$ & $0.71$ \\
+7 & $3.2581$ & $3.2550$ & $0.0054$ & $0.57$ & $3.2632$ & $0.0023$ & $2.26$ & $3.3157$ & $0.0174$ & $3.32$ \\
+8 & $5.0106$ & $4.9995$ & $0.0054$ & $2.06$ & $5.0106$ & $0.0041$ & $0.01$ & $5.0320$ & $0.0218$ & $0.98$ \\
+11 & $9.7865$ & $9.7797$ & $0.0064$ & $1.05$ & $9.7770$ & $0.0034$ & $2.78$ & $9.8243$ & $0.0181$ & $2.09$ \\
+12 & $11.5912$ & $11.5908$ & $0.0087$ & $0.04$ & $11.5945$ & $0.0051$ & $0.63$ & $11.5876$ & $0.0243$ & $0.15$ \\
+15 & $17.4996$ & $17.4913$ & $0.0111$ & $0.74$ & $17.4984$ & $0.0072$ & $0.17$ & $17.5233$ & $0.0198$ & $1.19$ \\
+16 & $19.6046$ & $19.6171$ & $0.0115$ & $1.08$ & $19.6068$ & $0.0057$ & $0.39$ & $19.5798$ & $0.0198$ & $1.26$ \\
+19 & $26.2716$ & $26.2832$ & $0.0142$ & $0.81$ & $26.2679$ & $0.0082$ & $0.46$ & $26.2714$ & $0.0254$ & $0.01$ \\
+20 & $28.6004$ & $28.5868$ & $0.0150$ & $0.91$ & $28.5943$ & $0.0089$ & $0.68$ & $28.6538$ & $0.0242$ & $2.20$ \\
+23 & $35.8736$ & $35.8745$ & $0.0206$ & $0.04$ & $35.8625$ & $0.0118$ & $0.94$ & $35.8950$ & $0.0279$ & $0.77$ \\
+24 & $38.3856$ & $38.3830$ & $0.0135$ & $0.19$ & $38.3731$ & $0.0106$ & $1.18$ & $38.3997$ & $0.0269$ & $0.52$ \\
+27 & $46.1622$ & $46.1429$ & $0.0319$ & $0.61$ & $46.1495$ & $0.0095$ & $1.33$ & $46.2167$ & $0.0424$ & $1.29$ \\
+28 & $48.8289$ & $48.8101$ & $0.0295$ & $0.64$ & $48.8290$ & $0.0102$ & $0.01$ & $48.8829$ & $0.0395$ & $1.37$ \\
+\midrule
+31$^\dagger$ & $57.0361$ & $57.0159$ & $0.0142$ & $1.42$ & $57.0529$ & $0.0133$ & $1.27$ & $57.0048$ & $0.0303$ & $1.03$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{\texorpdfstring{Estimates for $31 \le n \le 100$}{Estimates for 31 <= n <= 100}}
+
+Table~\ref{tab:ell} lists the estimates in the range without peer-reviewed exact values,
+and
+Fig.~\ref{fig:ell} shows the behavior of $\ell(n)$.
+At $n = 100$ the three methods give
+$0.66907 \pm 0.00017$ (\PTTI), $0.66897 \pm 0.00010$ (\PTFEP), and
+$0.66925 \pm 0.00099$ (\WL).
+The weighted mean is $\ell(100) = 0.66900 \pm 0.00009$.
+Converted to $L(n)$ itself,
+$L(31) = (5.88 \pm 0.05)\times10^{24}$,
+$L(32) = (9.80 \pm 0.11)\times10^{25}$, and
+$L(100) = (8.24 \pm 0.07)\times10^{128}$ (all weighted means of the three methods).
+Table~\ref{tab:L} lists the estimates of $L(n)$ for all valid orders.
+$L(31)$ and $L(32)$ are each about 11\% larger than the approximate values of
+Assarpour et al.~\cite{assarpour2017}.
+The reference exact value of $L(31)$~\cite{jourdelune2026} is likewise about 11\% larger
+than their value, which suggests that their approximate counting underestimated
+$L(n)$.
+Within each residue class ($n \bmod 4$), $\ell(n)$ decreases almost monotonically and
+shows no sign of leveling off up to $n = 100$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.92\textwidth, height=0.55\textwidth,
+  xlabel={$n$}, ylabel={$\ell(n)$},
+  xmin=8, xmax=103, ymin=0.660, ymax=0.705,
+  yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=3},
+  legend pos=north east, legend cell align=left, legend style={font=\small},
+  grid=major, grid style={gray!20},
+]
+\addplot+[only marks, mark=o, mark size=1.6pt, black, error bars/.cd, y dir=both, y explicit]
+  coordinates {(11,0.702051) +- (0,0.000586) (12,0.699697) +- (0,0.000722) (15,0.693862) +- (0,0.000742) (16,0.690924) +- (0,0.000722) (19,0.687195) +- (0,0.000748) (20,0.687443) +- (0,0.000750) (23,0.684010) +- (0,0.000894) (24,0.683405) +- (0,0.000564) (27,0.682025) +- (0,0.001183) (28,0.681414) +- (0,0.001054) (31,0.679880) +- (0,0.000457) (32,0.678256) +- (0,0.000520) (35,0.677876) +- (0,0.000487) (36,0.676804) +- (0,0.000602) (39,0.675670) +- (0,0.000622) (40,0.676272) +- (0,0.000636) (43,0.675001) +- (0,0.000576) (44,0.675479) +- (0,0.000543) (47,0.674426) +- (0,0.000657) (48,0.672262) +- (0,0.000478) (51,0.673753) +- (0,0.000520) (52,0.672353) +- (0,0.000576) (55,0.672947) +- (0,0.000458) (56,0.672314) +- (0,0.000551) (59,0.672167) +- (0,0.000396) (60,0.672017) +- (0,0.000713) (63,0.671706) +- (0,0.000251) (64,0.671921) +- (0,0.000219) (67,0.671046) +- (0,0.000237) (68,0.671319) +- (0,0.000257) (71,0.670874) +- (0,0.000253) (72,0.671237) +- (0,0.000270) (75,0.670653) +- (0,0.000430) (76,0.670099) +- (0,0.000277) (79,0.670419) +- (0,0.000242) (80,0.669637) +- (0,0.000275) (83,0.669871) +- (0,0.000111) (84,0.670086) +- (0,0.000122) (87,0.669818) +- (0,0.000131) (88,0.669702) +- (0,0.000154) (91,0.669498) +- (0,0.000137) (92,0.669571) +- (0,0.000117) (95,0.669170) +- (0,0.000104) (96,0.669328) +- (0,0.000110) (99,0.668963) +- (0,0.000156) (100,0.669068) +- (0,0.000166)};
+\addlegendentry{\PTTI}
+\addplot+[only marks, mark=square, mark size=1.4pt, blue, error bars/.cd, y dir=both, y explicit]
+  coordinates {(11,0.702299) +- (0,0.000310) (12,0.699397) +- (0,0.000425) (15,0.693391) +- (0,0.000483) (16,0.691565) +- (0,0.000357) (19,0.687999) +- (0,0.000429) (20,0.687063) +- (0,0.000444) (23,0.684528) +- (0,0.000513) (24,0.683817) +- (0,0.000443) (27,0.681778) +- (0,0.000353) (28,0.680743) +- (0,0.000364) (31,0.678687) +- (0,0.000429) (32,0.678651) +- (0,0.000529) (35,0.677101) +- (0,0.000585) (36,0.677918) +- (0,0.000453) (39,0.675948) +- (0,0.000532) (40,0.675516) +- (0,0.000387) (43,0.674803) +- (0,0.000741) (44,0.674428) +- (0,0.000420) (47,0.674486) +- (0,0.000590) (48,0.673505) +- (0,0.000440) (51,0.672925) +- (0,0.000410) (52,0.673626) +- (0,0.000634) (55,0.673117) +- (0,0.000481) (56,0.672298) +- (0,0.000603) (59,0.672184) +- (0,0.000644) (60,0.671587) +- (0,0.000431) (63,0.672079) +- (0,0.000306) (64,0.671890) +- (0,0.000289) (67,0.671264) +- (0,0.000220) (68,0.670943) +- (0,0.000341) (71,0.670847) +- (0,0.000267) (72,0.670856) +- (0,0.000250) (75,0.671020) +- (0,0.000294) (76,0.671137) +- (0,0.000281) (79,0.670389) +- (0,0.000300) (80,0.670069) +- (0,0.000309) (83,0.669947) +- (0,0.000118) (84,0.670110) +- (0,0.000103) (87,0.669715) +- (0,0.000113) (88,0.669774) +- (0,0.000147) (91,0.669758) +- (0,0.000128) (92,0.669540) +- (0,0.000127) (95,0.669193) +- (0,0.000110) (96,0.669263) +- (0,0.000165) (99,0.669084) +- (0,0.000135) (100,0.668972) +- (0,0.000104)};
+\addlegendentry{\PTFEP}
+\addplot+[only marks, mark=triangle, mark size=1.6pt, red!70!black, error bars/.cd, y dir=both, y explicit]
+  coordinates {(11,0.697997) +- (0,0.001644) (12,0.699968) +- (0,0.002024) (15,0.691734) +- (0,0.001321) (16,0.693256) +- (0,0.001235) (19,0.687815) +- (0,0.001338) (20,0.684091) +- (0,0.001212) (23,0.683115) +- (0,0.001215) (24,0.682709) +- (0,0.001121) (27,0.679290) +- (0,0.001570) (28,0.678816) +- (0,0.001410) (31,0.680240) +- (0,0.000978) (32,0.678787) +- (0,0.001250) (35,0.676855) +- (0,0.001096) (36,0.675421) +- (0,0.000951) (39,0.676227) +- (0,0.000937) (40,0.675702) +- (0,0.000942) (43,0.673192) +- (0,0.001088) (44,0.673942) +- (0,0.000984) (47,0.673436) +- (0,0.001283) (48,0.674289) +- (0,0.000924) (51,0.672785) +- (0,0.001143) (52,0.673965) +- (0,0.001202) (55,0.674012) +- (0,0.001161) (56,0.671373) +- (0,0.000928) (59,0.670923) +- (0,0.000783) (60,0.671653) +- (0,0.000926) (63,0.672687) +- (0,0.000915) (64,0.671168) +- (0,0.000886) (67,0.670582) +- (0,0.001077) (68,0.672078) +- (0,0.000845) (71,0.671200) +- (0,0.000977) (72,0.669803) +- (0,0.000670) (75,0.669635) +- (0,0.000896) (76,0.669802) +- (0,0.000831) (79,0.669780) +- (0,0.000855) (80,0.671329) +- (0,0.001081) (83,0.668232) +- (0,0.000812) (84,0.670969) +- (0,0.000956) (87,0.668711) +- (0,0.000749) (88,0.668355) +- (0,0.000642) (91,0.667871) +- (0,0.000773) (92,0.669818) +- (0,0.000969) (95,0.668982) +- (0,0.000776) (96,0.667921) +- (0,0.000908) (99,0.669942) +- (0,0.001069) (100,0.669248) +- (0,0.000991)};
+\addlegendentry{\WL}
+\addplot+[only marks, mark=*, mark size=1.8pt, green!50!black]
+  coordinates {(11,0.701437) (12,0.699666) (15,0.693310) (16,0.691703) (19,0.687803) (20,0.686760) (23,0.684045) (24,0.683296) (27,0.681309) (28,0.680745)};
+\addlegendentry{exact (OEIS)}
+\addplot[only marks, mark=diamond*, mark size=3.5pt, mark options={fill=orange, draw=black, line width=0.6pt}]
+  coordinates {(31,0.679230)};
+\addlegendentry{reference value $n = 31$~\cite{jourdelune2026}}
+\fill[orange, opacity=0.25] (axis cs:8,0.661) rectangle (axis cs:103,0.667);
+\addlegendimage{area legend, fill=orange, opacity=0.25}
+\addlegendentry{range of extrapolated $\linf$ (\S\ref{sec:extrap})}
+\end{axis}
+\end{tikzpicture}
+\caption{Estimates of $\ell(n)$ by the three methods ($n \ge 11$; error bars are
+$\pm1$ SE).}
+\label{fig:ell}
+\end{figure}
+
+\begin{longtable}{rr rr rr rr}
+\caption{Estimates and standard errors of $\ell(n)$ for $31 \le n \le 100$;
+$p = n \bmod 4$.}\label{tab:ell}\\
+\toprule
+$n$ & $p$ & \multicolumn{2}{c}{\PTTI} & \multicolumn{2}{c}{\PTFEP} & \multicolumn{2}{c}{\WL} \\
+ & & $\ell$ & SE & $\ell$ & SE & $\ell$ & SE \\
+\midrule
+\endfirsthead
+\toprule
+$n$ & $p$ & \multicolumn{2}{c}{\PTTI} & \multicolumn{2}{c}{\PTFEP} & \multicolumn{2}{c}{\WL} \\
+ & & $\ell$ & SE & $\ell$ & SE & $\ell$ & SE \\
+\midrule
+\endhead
+\midrule
+\endfoot
+\bottomrule
+\endlastfoot
+31 & 3 & $0.67988$ & $0.00046$ & $0.67869$ & $0.00043$ & $0.68024$ & $0.00098$ \\
+32 & 0 & $0.67826$ & $0.00052$ & $0.67865$ & $0.00053$ & $0.67879$ & $0.00125$ \\
+35 & 3 & $0.67788$ & $0.00049$ & $0.67710$ & $0.00058$ & $0.67686$ & $0.00110$ \\
+36 & 0 & $0.67680$ & $0.00060$ & $0.67792$ & $0.00045$ & $0.67542$ & $0.00095$ \\
+39 & 3 & $0.67567$ & $0.00062$ & $0.67595$ & $0.00053$ & $0.67623$ & $0.00094$ \\
+40 & 0 & $0.67627$ & $0.00064$ & $0.67552$ & $0.00039$ & $0.67570$ & $0.00094$ \\
+43 & 3 & $0.67500$ & $0.00058$ & $0.67480$ & $0.00074$ & $0.67319$ & $0.00109$ \\
+44 & 0 & $0.67548$ & $0.00054$ & $0.67443$ & $0.00042$ & $0.67394$ & $0.00098$ \\
+47 & 3 & $0.67443$ & $0.00066$ & $0.67449$ & $0.00059$ & $0.67344$ & $0.00128$ \\
+48 & 0 & $0.67226$ & $0.00048$ & $0.67350$ & $0.00044$ & $0.67429$ & $0.00092$ \\
+51 & 3 & $0.67375$ & $0.00052$ & $0.67293$ & $0.00041$ & $0.67279$ & $0.00114$ \\
+52 & 0 & $0.67235$ & $0.00058$ & $0.67363$ & $0.00063$ & $0.67397$ & $0.00120$ \\
+55 & 3 & $0.67295$ & $0.00046$ & $0.67312$ & $0.00048$ & $0.67401$ & $0.00116$ \\
+56 & 0 & $0.67231$ & $0.00055$ & $0.67230$ & $0.00060$ & $0.67137$ & $0.00093$ \\
+59 & 3 & $0.67217$ & $0.00040$ & $0.67218$ & $0.00064$ & $0.67092$ & $0.00078$ \\
+60 & 0 & $0.67202$ & $0.00071$ & $0.67159$ & $0.00043$ & $0.67165$ & $0.00093$ \\
+63 & 3 & $0.67171$ & $0.00025$ & $0.67208$ & $0.00031$ & $0.67269$ & $0.00092$ \\
+64 & 0 & $0.67192$ & $0.00022$ & $0.67189$ & $0.00029$ & $0.67117$ & $0.00089$ \\
+67 & 3 & $0.67105$ & $0.00024$ & $0.67126$ & $0.00022$ & $0.67058$ & $0.00108$ \\
+68 & 0 & $0.67132$ & $0.00026$ & $0.67094$ & $0.00034$ & $0.67208$ & $0.00085$ \\
+71 & 3 & $0.67087$ & $0.00025$ & $0.67085$ & $0.00027$ & $0.67120$ & $0.00098$ \\
+72 & 0 & $0.67124$ & $0.00027$ & $0.67086$ & $0.00025$ & $0.66980$ & $0.00067$ \\
+75 & 3 & $0.67065$ & $0.00043$ & $0.67102$ & $0.00029$ & $0.66964$ & $0.00090$ \\
+76 & 0 & $0.67010$ & $0.00028$ & $0.67114$ & $0.00028$ & $0.66980$ & $0.00083$ \\
+79 & 3 & $0.67042$ & $0.00024$ & $0.67039$ & $0.00030$ & $0.66978$ & $0.00086$ \\
+80 & 0 & $0.66964$ & $0.00028$ & $0.67007$ & $0.00031$ & $0.67133$ & $0.00108$ \\
+83 & 3 & $0.66987$ & $0.00011$ & $0.66995$ & $0.00012$ & $0.66823$ & $0.00081$ \\
+84 & 0 & $0.67009$ & $0.00012$ & $0.67011$ & $0.00010$ & $0.67097$ & $0.00096$ \\
+87 & 3 & $0.66982$ & $0.00013$ & $0.66971$ & $0.00011$ & $0.66871$ & $0.00075$ \\
+88 & 0 & $0.66970$ & $0.00015$ & $0.66977$ & $0.00015$ & $0.66835$ & $0.00064$ \\
+91 & 3 & $0.66950$ & $0.00014$ & $0.66976$ & $0.00013$ & $0.66787$ & $0.00077$ \\
+92 & 0 & $0.66957$ & $0.00012$ & $0.66954$ & $0.00013$ & $0.66982$ & $0.00097$ \\
+95 & 3 & $0.66917$ & $0.00010$ & $0.66919$ & $0.00011$ & $0.66898$ & $0.00078$ \\
+96 & 0 & $0.66933$ & $0.00011$ & $0.66926$ & $0.00016$ & $0.66792$ & $0.00091$ \\
+99 & 3 & $0.66896$ & $0.00016$ & $0.66908$ & $0.00014$ & $0.66994$ & $0.00107$ \\
+100 & 0 & $0.66907$ & $0.00017$ & $0.66897$ & $0.00010$ & $0.66925$ & $0.00099$ \\
+\end{longtable}
+
+\begin{longtable}{r r r r r}
+\caption{Estimates of the Langford number $L(n)$ itself for all valid orders, compared with
+the exact values (OEIS A014552) for $n \le 28$ and the reference value for
+$n = 31$ ($^\dagger$; Ref.~\cite{jourdelune2026}, not peer reviewed).
+$\widehat{L}(n) = \exp(\overline{\ln L})$, where $\overline{\ln L}$ is the weighted mean
+of the three methods (weights $1/\mathrm{SE}^2$); the error is
+$\widehat{L}\,\mathrm{SE}(\overline{\ln L})$.
+$z = (\overline{\ln L} - \ln L_{\mathrm{exact}})/\mathrm{SE}(\overline{\ln L})$.}\label{tab:L}\\
+\toprule
+$n$ & exact $L(n)$ (OEIS) & estimate $\widehat{L}(n)$ & $\widehat{L}/L_{\mathrm{exact}}$ & $z$ \\
+\midrule
+\endfirsthead
+\toprule
+$n$ & exact $L(n)$ (OEIS) & estimate $\widehat{L}(n)$ & $\widehat{L}/L_{\mathrm{exact}}$ & $z$ \\
+\midrule
+\endhead
+\midrule
+\endfoot
+\bottomrule
+\endlastfoot
+3 & $1$ & $1.0004 \pm 0.0007$ & $1.0004 \pm 0.0007$ & $+0.61$ \\
+4 & $1$ & $1.0003 \pm 0.0014$ & $1.0003 \pm 0.0014$ & $+0.19$ \\
+7 & $26$ & $(2.612 \pm 0.005)\times10^{1}$ & $1.0047 \pm 0.0021$ & $+2.25$ \\
+8 & $150$ & $(1.495 \pm 0.005)\times10^{2}$ & $0.9965 \pm 0.0032$ & $-1.09$ \\
+11 & $17\,792$ & $(1.766 \pm 0.005)\times10^{4}$ & $0.9924 \pm 0.0030$ & $-2.56$ \\
+12 & $108\,144$ & $(1.084 \pm 0.005)\times10^{5}$ & $1.0021 \pm 0.0043$ & $+0.49$ \\
+15 & $39\,809\,640$ & $(3.977 \pm 0.023)\times10^{7}$ & $0.9990 \pm 0.0058$ & $-0.17$ \\
+16 & $326\,721\,800$ & $(3.275 \pm 0.016)\times10^{8}$ & $1.0024 \pm 0.0050$ & $+0.48$ \\
+19 & $256\,814\,891\,280$ & $(2.568 \pm 0.018)\times10^{11}$ & $1.0000 \pm 0.0068$ & $+0.01$ \\
+20 & $2\,636\,337\,861\,200$ & $(2.630 \pm 0.019)\times10^{12}$ & $0.9975 \pm 0.0073$ & $-0.34$ \\
+23 & $3\,799\,455\,942\,515\,488$ & $(3.782 \pm 0.036)\times10^{15}$ & $0.9954 \pm 0.0096$ & $-0.48$ \\
+24 & $46\,845\,158\,056\,515\,936$ & $(4.653 \pm 0.037)\times10^{16}$ & $0.9933 \pm 0.0079$ & $-0.84$ \\
+27 & $111\,683\,611\,098\,764\,903\,232$ & $(1.106 \pm 0.010)\times10^{20}$ & $0.9899 \pm 0.0088$ & $-1.14$ \\
+28 & $1\,607\,383\,260\,609\,382\,393\,152$ & $(1.609 \pm 0.015)\times10^{21}$ & $1.0012 \pm 0.0094$ & $+0.13$ \\
+31$^\dagger$ & $5\,894\,683\,902\,597\,484\,486\,903\,808$ & $(5.875 \pm 0.054)\times10^{24}$ & $0.9966 \pm 0.0092$ & $-0.37$ \\
+32 & --- & $(9.797 \pm 0.112)\times10^{25}$ & --- & --- \\
+35 & --- & $(5.203 \pm 0.064)\times10^{29}$ & --- & --- \\
+36 & --- & $(9.594 \pm 0.117)\times10^{30}$ & --- & --- \\
+39 & --- & $(7.272 \pm 0.105)\times10^{34}$ & --- & --- \\
+40 & --- & $(1.490 \pm 0.019)\times10^{36}$ & --- & --- \\
+43 & --- & $(1.520 \pm 0.027)\times10^{40}$ & --- & --- \\
+44 & --- & $(3.398 \pm 0.047)\times10^{41}$ & --- & --- \\
+47 & --- & $(4.445 \pm 0.087)\times10^{45}$ & --- & --- \\
+48 & --- & $(1.155 \pm 0.017)\times10^{47}$ & --- & --- \\
+51 & --- & $(1.904 \pm 0.030)\times10^{51}$ & --- & --- \\
+52 & --- & $(5.094 \pm 0.106)\times10^{52}$ & --- & --- \\
+55 & --- & $(1.061 \pm 0.019)\times10^{57}$ & --- & --- \\
+56 & --- & $(3.197 \pm 0.067)\times10^{58}$ & --- & --- \\
+59 & --- & $(8.389 \pm 0.153)\times10^{62}$ & --- & --- \\
+60 & --- & $(2.614 \pm 0.054)\times10^{64}$ & --- & --- \\
+63 & --- & $(8.202 \pm 0.098)\times10^{68}$ & --- & --- \\
+64 & --- & $(2.683 \pm 0.029)\times10^{70}$ & --- & --- \\
+67 & --- & $(1.079 \pm 0.012)\times10^{75}$ & --- & --- \\
+68 & --- & $(3.729 \pm 0.051)\times10^{76}$ & --- & --- \\
+71 & --- & $(1.751 \pm 0.022)\times10^{81}$ & --- & --- \\
+72 & --- & $(6.413 \pm 0.082)\times10^{82}$ & --- & --- \\
+75 & --- & $(3.505 \pm 0.062)\times10^{87}$ & --- & --- \\
+76 & --- & $(1.388 \pm 0.020)\times10^{89}$ & --- & --- \\
+79 & --- & $(8.943 \pm 0.130)\times10^{93}$ & --- & --- \\
+80 & --- & $(3.808 \pm 0.062)\times10^{95}$ & --- & --- \\
+83 & --- & $(2.812 \pm 0.019)\times10^{100}$ & --- & --- \\
+84 & --- & $(1.187 \pm 0.008)\times10^{102}$ & --- & --- \\
+87 & --- & $(1.043 \pm 0.008)\times10^{107}$ & --- & --- \\
+88 & --- & $(4.717 \pm 0.043)\times10^{108}$ & --- & --- \\
+91 & --- & $(4.649 \pm 0.039)\times10^{113}$ & --- & --- \\
+92 & --- & $(2.200 \pm 0.017)\times10^{115}$ & --- & --- \\
+95 & --- & $(2.542 \pm 0.018)\times10^{120}$ & --- & --- \\
+96 & --- & $(1.236 \pm 0.011)\times10^{122}$ & --- & --- \\
+99 & --- & $(1.601 \pm 0.016)\times10^{127}$ & --- & --- \\
+100 & --- & $(8.235 \pm 0.072)\times10^{128}$ & --- & --- \\
+\end{longtable}
+
+\subsection{Consistency among methods}
+\label{sec:consistency}
+
+For the 36 orders in $31 \le n \le 100$ we computed the pairwise
+$z = |\ell_a - \ell_b|/\sqrt{\mathrm{SE}_a^2 + \mathrm{SE}_b^2}$ for the three methods
+(108 values in total).
+Eight have $z > 2$ (about 5 expected under a normal distribution), and none has $z > 3$.
+The largest is $z = 2.63$ between \PTTI{} and \PTFEP{} at $n = 76$.
+Summing, over $n$, the $\chi^2$ about the weighted mean of the three methods gives 80.2
+for 72 degrees of freedom ($p = 0.24$), so overall the methods agree within statistical
+error.
+Fig.~\ref{fig:diff} shows the differences among the methods.
+
+Taking weighted means of the differences, however, gives
+$\ell_{\text{\PTFEP}} - \ell_{\text{\PTTI}} = (+0.4 \pm 0.5)\times10^{-4}$ but
+$\ell_{\text{\WL}} - \ell_{\text{\PTTI}} = (-4.3 \pm 1.6)\times10^{-4}$ ($2.7\sigma$).
+Together with the positive residual in $\ln L$ in the known range (\S\ref{sec:oeis}),
+\WL{} appears to have a small systematic bias that underestimates $\ell$ by about
+$5\times10^{-4}$.
+Possible causes are accumulated stitching error between windows and saturation error
+due to the finite $\ln f_{\mathrm{final}}$.
+This bias is smaller than the per-point SE of \WL{} itself (about $10^{-3}$) and is not
+detected in comparisons at individual $n$.
+\PTTI{} and \PTFEP{} differ in both representation and estimator, yet their mean
+difference is consistent with zero at a precision of about $5\times10^{-5}$; the main
+estimates are determined by these two methods.
+The Bayesian extrapolation of \S\ref{sec:extrap} treats this bias between methods as an
+explicit parameter.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.92\textwidth, height=0.42\textwidth,
+  xlabel={$n$}, ylabel={$(\ell_{\mathrm{method}} - \ell_{\text{\PTTI}}) \times 10^{3}$},
+  xmin=29, xmax=102, ymin=-3.5, ymax=2.5,
+  legend pos=south west, legend cell align=left, legend style={font=\small},
+  grid=major, grid style={gray!20},
+]
+\addplot[gray, domain=29:102, forget plot] {0};
+\addplot+[only marks, mark=square, mark size=1.4pt, blue, error bars/.cd, y dir=both, y explicit]
+  coordinates {(31,-1.1934) +- (0,0.6267) (32,0.3942) +- (0,0.7424) (35,-0.7749) +- (0,0.7610) (36,1.1142) +- (0,0.7540) (39,0.2784) +- (0,0.8188) (40,-0.7563) +- (0,0.7444) (43,-0.1981) +- (0,0.9387) (44,-1.0508) +- (0,0.6867) (47,0.0596) +- (0,0.8829) (48,1.2423) +- (0,0.6497) (51,-0.8275) +- (0,0.6619) (52,1.2731) +- (0,0.8566) (55,0.1703) +- (0,0.6642) (56,-0.0160) +- (0,0.8171) (59,0.0176) +- (0,0.7561) (60,-0.4304) +- (0,0.8332) (63,0.3729) +- (0,0.3957) (64,-0.0311) +- (0,0.3632) (67,0.2183) +- (0,0.3230) (68,-0.3760) +- (0,0.4274) (71,-0.0268) +- (0,0.3677) (72,-0.3803) +- (0,0.3673) (75,0.3678) +- (0,0.5206) (76,1.0377) +- (0,0.3942) (79,-0.0301) +- (0,0.3857) (80,0.4320) +- (0,0.4139) (83,0.0752) +- (0,0.1620) (84,0.0245) +- (0,0.1597) (87,-0.1033) +- (0,0.1728) (88,0.0715) +- (0,0.2125) (91,0.2602) +- (0,0.1875) (92,-0.0317) +- (0,0.1728) (95,0.0229) +- (0,0.1510) (96,-0.0654) +- (0,0.1980) (99,0.1212) +- (0,0.2065) (100,-0.0965) +- (0,0.1962)};
+\addlegendentry{\PTFEP}
+\addplot+[only marks, mark=triangle, mark size=1.6pt, red!70!black, error bars/.cd, y dir=both, y explicit]
+  coordinates {(31,0.3598) +- (0,1.0791) (32,0.5302) +- (0,1.3542) (35,-1.0207) +- (0,1.1991) (36,-1.3821) +- (0,1.1254) (39,0.5570) +- (0,1.1249) (40,-0.5704) +- (0,1.1363) (43,-1.8091) +- (0,1.2309) (44,-1.5372) +- (0,1.1237) (47,-0.9902) +- (0,1.4411) (48,2.0266) +- (0,1.0400) (51,-0.9675) +- (0,1.2557) (52,1.6120) +- (0,1.3325) (55,1.0653) +- (0,1.2481) (56,-0.9418) +- (0,1.0796) (59,-1.2433) +- (0,0.8777) (60,-0.3642) +- (0,1.1689) (63,0.9807) +- (0,0.9488) (64,-0.7532) +- (0,0.9124) (67,-0.4645) +- (0,1.1029) (68,0.7582) +- (0,0.8835) (71,0.3263) +- (0,1.0094) (72,-1.4336) +- (0,0.7224) (75,-1.0173) +- (0,0.9938) (76,-0.2976) +- (0,0.8762) (79,-0.6391) +- (0,0.8889) (80,1.6912) +- (0,1.1155) (83,-1.6395) +- (0,0.8191) (84,0.8834) +- (0,0.9639) (87,-1.1071) +- (0,0.7599) (88,-1.3475) +- (0,0.6602) (91,-1.6272) +- (0,0.7853) (92,0.2468) +- (0,0.9764) (95,-0.1882) +- (0,0.7834) (96,-1.4076) +- (0,0.9143) (99,0.9789) +- (0,1.0806) (100,0.1802) +- (0,1.0048)};
+\addlegendentry{\WL}
+\end{axis}
+\end{tikzpicture}
+\caption{Differences between methods relative to \PTTI{} ($\times10^3$; error bars are
+$\pm1\sigma$ combining the SEs of both methods).}
+\label{fig:diff}
+\end{figure}
+
+\subsection{Diagnostics}
+\label{sec:diag}
+
+Table~\ref{tab:diag} shows the diagnostics at representative $n$.
+The minimum adjacent-exchange acceptance of \PTTI{} and \PTFEP{} was at least 0.42 and
+0.56, respectively, for all $n$ (minima 0.426 and 0.565, both at $n=100$), well above the floor of 0.2 set in the preliminary
+experiments.
+The mean energy of the coldest \PTTI{} replica was at most $2\times10^{-5}$ in every run,
+so the bias from truncation at $\beta_{\max}$ (\S\ref{sec:method}) is negligible.
+For \PTFEP, $P_{\beta_{\max}}(E=0)$ is still 0.94 at $n = 100$, so the estimate does not
+suffer from the variance growth associated with rare events.
+Five of the 1600 \WL{} walkers were invalid (one each at $n = 60, 95$ and three at
+$n = 99$); invalid walkers are excluded from the aggregation.
+
+\begin{table}[htbp]
+\centering
+\caption{Diagnostics at representative $n$. The acceptance is the minimum over the 20
+runs and all adjacent pairs; $\langle E\rangle_{\mathrm{top}}$ is the maximum over the 20
+runs of the mean energy of the coldest replica; $P(E{=}0)$ is the mean over the 20 runs.}
+\label{tab:diag}
+\begin{tabular}{r rr rr r}
+\toprule
+ & \multicolumn{2}{c}{\PTTI} & \multicolumn{2}{c}{\PTFEP} & \WL \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-6}
+$n$ & min.\ accept. & $\langle E\rangle_{\mathrm{top}}$ & min.\ accept. & $P(E{=}0)$ & valid/total walkers \\
+\midrule
+28 & $0.441$ & $0$ & $0.760$ & $0.995$ & 32/32 \\
+60 & $0.548$ & $0$ & $0.653$ & $0.978$ & 31/32 \\
+63 & $0.539$ & $4.3\times10^{-6}$ & $0.647$ & $0.974$ & 32/32 \\
+80 & $0.481$ & $0$ & $0.606$ & $0.960$ & 32/32 \\
+83 & $0.473$ & $9.0\times10^{-7}$ & $0.600$ & $0.956$ & 32/32 \\
+100 & $0.426$ & $0$ & $0.565$ & $0.938$ & 32/32 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ======================================================================
+\section{Finite-size extrapolation}
+\label{sec:extrap}
+% ======================================================================
+
+\subsection{Models}
+
+For the behavior of $\ell(n)$ as $n\to\infty$ we consider the following five
+finite-size models:
+\begin{align}
+  \text{M2:}\quad & \ell(n) = \linf + a/n + b/n^2, \\
+  \text{M3:}\quad & \ell(n) = \linf + a\ln n/n, \\
+  \text{M4:}\quad & \ell(n) = \linf + a\,n^{-\gamma} \qquad (\gamma > 0.5), \\
+  \text{M5:}\quad & \ell(n) = \linf + a/n + b\ln n/n^2, \\
+  \text{M6:}\quad & \ell(n) = \linf + a/n + b/n^2 + c\ln n/n^2.
+\end{align}
+The two residue classes $n \equiv 0$ and $n \equiv 3 \pmod 4$ show different finite-size
+behavior, so they are fitted separately.
+The observations are $(\ell, \mathrm{SE})$ for each method and each $n$, together with
+the exact OEIS values for $n \le 28$ (with zero error).
+The reference value for $n = 31$ is not used in the fit.
+We vary the smallest order used in the fit, $\minn \in \{7, 15, 31\}$, to examine the
+sensitivity.
+With $\minn = 31$ all exact values are excluded, and the extrapolation uses Monte Carlo
+values only.
+
+\subsection{Statistical approaches}
+
+\paragraph{Hierarchical Bayesian inference.}
+The likelihood of an observation $\ell_i$ (method $m_i$, order $n_i$) is
+\begin{equation}
+  \ell_i \sim \mathcal{N}\!\left(\mu(n_i) + b_{m_i},\ \sqrt{\mathrm{SE}_i^2 + \sigma_{\mathrm{model}}^2}\right),
+\end{equation}
+where $\mu$ is the mean function of the model, $b_m$ is an additive bias per method
+(fixed to 0 for the reference method \PTTI; exact values have no bias), and
+$\sigma_{\mathrm{model}}$ is a model error absorbing residuals that a simple functional
+form cannot represent.
+The priors are
+$\linf \sim \mathcal{U}(0.60, 0.75)$,
+$\sigma_{\mathrm{model}} \sim \text{HalfNormal}(0.01)$, and
+$b_m \sim \mathcal{N}(0, 0.005)$, where the second argument of $\mathcal{N}$ and of
+HalfNormal is the standard deviation.
+The shape parameters have weakly informative normal priors
+(such as $a \sim \mathcal{N}(0, 5)$; $\gamma$ of M4 has $\mathcal{N}(2.2, 0.5)$ truncated
+below at 0.5).
+The posterior was sampled with NUTS~\cite{hoffman2014} in NumPyro~\cite{phan2019}, with
+4 chains of 1500 warm-up (adaptation) steps and 4000 samples each.
+
+\paragraph{Weighted nonlinear least squares (NLS).}
+The weights use the SE of each observation combined in quadrature with a floor on the
+model error, $\sigma_{\mathrm{floor}} = 5\times10^{-4}$, which corresponds to
+$\sigma_{\mathrm{model}}$ in the Bayesian approach.
+Without this floor, the exact values with zero error would carry effectively infinite
+weight; since a simple functional form cannot pass through them exactly, $\chi^2$ would
+diverge.
+The interval for $\linf$ was obtained by a parametric bootstrap (2000 replicates) with
+the same weights around the fitted curve.
+AIC~\cite{akaike1974} is defined as $\chi^2 + 2k$, where $k$ is the number of parameters.
+
+\subsection{Extrapolation results}
+
+Tables~\ref{tab:extrap31} ($\minn = 31$) and \ref{tab:extrap15} ($\minn = 15$) show the
+results of the hierarchical Bayesian inference.
+The posterior means of the biases between methods were
+$b_{\text{\PTFEP}} \approx +5\times10^{-5}$ and $b_{\text{\WL}} \approx -5\times10^{-4}$
+in every fit, in good agreement with the differences obtained directly in
+\S\ref{sec:consistency}.
+
+\begin{table}[htbp]
+\centering
+\caption{$\linf$ from hierarchical Bayesian inference ($\minn = 31$, Monte Carlo values
+only). $\sigma_m$ is the posterior mean of $\sigma_{\mathrm{model}}$.}
+\label{tab:extrap31}
+\begin{tabular}{l c c c}
+\toprule
+Model & $\linf$ & 95\% interval & $\sigma_m$ \\
+\midrule
+\multicolumn{4}{l}{\textit{$n\equiv3 \pmod 4$}} \\
+M2 & $0.66434 \pm 0.00044$ & $[0.66348,\,0.66522]$ & $0.00006$ \\
+M3 & $0.66187 \pm 0.00018$ & $[0.66150,\,0.66223]$ & $0.00007$ \\
+M4 & $0.66488 \pm 0.00073$ & $[0.66330,\,0.66616]$ & $0.00006$ \\
+M5 & $0.66432 \pm 0.00052$ & $[0.66330,\,0.66532]$ & $0.00006$ \\
+M6 & $0.66421 \pm 0.00077$ & $[0.66268,\,0.66567]$ & $0.00006$ \\
+\midrule
+\multicolumn{4}{l}{\textit{$n\equiv0 \pmod 4$}} \\
+M2 & $0.66474 \pm 0.00054$ & $[0.66372,\,0.66584]$ & $0.00011$ \\
+M3 & $0.66237 \pm 0.00020$ & $[0.66196,\,0.66275]$ & $0.00009$ \\
+M4 & $0.66571 \pm 0.00085$ & $[0.66397,\,0.66725]$ & $0.00015$ \\
+M5 & $0.66471 \pm 0.00064$ & $[0.66348,\,0.66603]$ & $0.00011$ \\
+M6 & $0.66455 \pm 0.00083$ & $[0.66293,\,0.66623]$ & $0.00011$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{$\linf$ from hierarchical Bayesian inference ($\minn = 15$, including exact
+values).}
+\label{tab:extrap15}
+\begin{tabular}{l c c c}
+\toprule
+Model & $\linf$ & 95\% interval & $\sigma_m$ \\
+\midrule
+\multicolumn{4}{l}{\textit{$n\equiv3 \pmod 4$}} \\
+M2 & $0.66410 \pm 0.00008$ & $[0.66392,\,0.66425]$ & $0.00002$ \\
+M3 & $0.66038 \pm 0.00021$ & $[0.65995,\,0.66079]$ & $0.00045$ \\
+M4 & $0.66290 \pm 0.00021$ & $[0.66252,\,0.66334]$ & $0.00005$ \\
+M5 & $0.66381 \pm 0.00009$ & $[0.66364,\,0.66401]$ & $0.00002$ \\
+M6 & $0.66403 \pm 0.00028$ & $[0.66352,\,0.66464]$ & $0.00004$ \\
+\midrule
+\multicolumn{4}{l}{\textit{$n\equiv0 \pmod 4$}} \\
+M2 & $0.66421 \pm 0.00009$ & $[0.66404,\,0.66440]$ & $0.00003$ \\
+M3 & $0.66049 \pm 0.00025$ & $[0.65998,\,0.66098]$ & $0.00057$ \\
+M4 & $0.66344 \pm 0.00030$ & $[0.66297,\,0.66417]$ & $0.00008$ \\
+M5 & $0.66406 \pm 0.00012$ & $[0.66384,\,0.66432]$ & $0.00006$ \\
+M6 & $0.66482 \pm 0.00044$ & $[0.66408,\,0.66581]$ & $0.00007$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:nls} shows the NLS results.
+For $\minn \ge 15$, $\chi^2/\mathrm{dof}$ was 0.4--1.2 for every model.
+Excluding M3, the four models give $\linf$ in 0.6629--0.6657 with Bayesian inference and
+0.6611--0.6658 with NLS, so the two statistical approaches agree.
+
+For $\minn = 7$, $\chi^2/\mathrm{dof}$ of NLS is as large as 2--100 for all models except
+M6, and $\sigma_{\mathrm{model}}$ in the Bayesian inference also grows to about
+$10^{-3}$.
+This indicates that simple correction forms do not hold at small $n$, so we do not use
+the $\minn = 7$ results for our conclusions.
+At $\minn = 7$, $\linf$ varies widely with the model: 0.6556--0.6699 with Bayesian
+inference and 0.6525--0.6693 with NLS.
+
+\begin{table}[htbp]
+\centering
+\caption{$\linf$ from NLS (bootstrap 95\% interval) and $\chi^2/\mathrm{dof}$.}
+\label{tab:nls}
+\small
+\begin{tabular}{l cc cc}
+\toprule
+ & \multicolumn{2}{c}{$\minn = 15$} & \multicolumn{2}{c}{$\minn = 31$} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & $\linf$ [95\% interval] & $\chi^2/\mathrm{dof}$ & $\linf$ [95\% interval] & $\chi^2/\mathrm{dof}$ \\
+\midrule
+\multicolumn{5}{l}{\textit{$n\equiv3 \pmod 4$}} \\
+M2 & $0.66403$ [$0.66340$, $0.66463$] & 0.44 & $0.66455$ [$0.66289$, $0.66639$] & 0.46 \\
+M3 & $0.66026$ [$0.65986$, $0.66063$] & 0.91 & $0.66165$ [$0.66097$, $0.66232$] & 0.51 \\
+M4 & $0.66316$ [$0.66140$, $0.66450$] & 0.45 & $0.66459$ [$0.65953$, $0.66700$] & 0.46 \\
+M5 & $0.66385$ [$0.66309$, $0.66458$] & 0.44 & $0.66455$ [$0.66258$, $0.66675$] & 0.46 \\
+M6 & $0.66445$ [$0.66248$, $0.66632$] & 0.44 & $0.66110$ [$0.65940$, $0.66863$] & 0.45 \\
+\midrule
+\multicolumn{5}{l}{\textit{$n\equiv0 \pmod 4$}} \\
+M2 & $0.66428$ [$0.66363$, $0.66492$] & 0.63 & $0.66519$ [$0.66341$, $0.66717$] & 0.58 \\
+M3 & $0.66045$ [$0.66005$, $0.66082$] & 1.19 & $0.66215$ [$0.66145$, $0.66284$] & 0.65 \\
+M4 & $0.66395$ [$0.66231$, $0.66517$] & 0.64 & $0.66554$ [$0.66087$, $0.66764$] & 0.59 \\
+M5 & $0.66421$ [$0.66341$, $0.66497$] & 0.64 & $0.66528$ [$0.66315$, $0.66759$] & 0.58 \\
+M6 & $0.66582$ [$0.66378$, $0.66777$] & 0.61 & $0.66331$ [$0.66033$, $0.66973$] & 0.59 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model selection}
+
+Because AIC can only be compared within the same data set, we computed
+$\Delta\mathrm{AIC} = \mathrm{AIC} - \min\mathrm{AIC}$ and the Akaike weights of the
+models separately for each $(\minn, \text{residue class})$ (Table~\ref{tab:aic31}).
+By the rule of thumb of Burnham and Anderson~\cite{burnham2002}, models with
+$\Delta\mathrm{AIC} < 2$ are essentially indistinguishable from the best model.
+
+\begin{table}[htbp]
+\centering
+\caption{Ranking of models by NLS AIC ($\minn = 31$).}
+\label{tab:aic31}
+\begin{tabular}{l l c r r c}
+\toprule
+Model & correction & $\linf$ & AIC & $\Delta$AIC & Akaike weight \\
+\midrule
+\multicolumn{6}{l}{\textit{$n\equiv3 \pmod 4$}} \\
+M2 & $a/n + b/n^2$ & $0.66455$ & $29.42$ & $0.00$ & $0.244$ \\
+M5 & $a/n + b\ln n/n^2$ & $0.66455$ & $29.43$ & $0.01$ & $0.243$ \\
+M4 & $a n^{-\gamma}$ & $0.66459$ & $29.44$ & $0.03$ & $0.241$ \\
+M3 & $a\ln n/n$ & $0.66165$ & $30.49$ & $1.07$ & $0.143$ \\
+M6 & $a/n + b/n^2 + c\ln n/n^2$ & $0.66110$ & $30.70$ & $1.28$ & $0.129$ \\
+\midrule
+\multicolumn{6}{l}{\textit{$n\equiv0 \pmod 4$}} \\
+M2 & $a/n + b/n^2$ & $0.66519$ & $35.80$ & $0.00$ & $0.266$ \\
+M5 & $a/n + b\ln n/n^2$ & $0.66528$ & $35.82$ & $0.02$ & $0.263$ \\
+M4 & $a n^{-\gamma}$ & $0.66554$ & $35.85$ & $0.05$ & $0.259$ \\
+M6 & $a/n + b/n^2 + c\ln n/n^2$ & $0.66331$ & $37.63$ & $1.82$ & $0.107$ \\
+M3 & $a\ln n/n$ & $0.66215$ & $37.64$ & $1.83$ & $0.106$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The results can be summarized as follows.
+\begin{enumerate}
+  \item \textbf{No single best model is determined.}
+    At $\minn = 31$, all five models fall within $\Delta\mathrm{AIC} < 2$ in both residue
+    classes, and the Akaike weights are spread over 0.11--0.27.
+    At $\minn = 15$, too, four models (M2, M4, M5, M6) fall within
+    $\Delta\mathrm{AIC} < 2$.
+    The present data are not strong enough to discriminate among these correction forms.
+  \item \textbf{M3 is inferior.}
+    At $\minn = 15$, M3 alone is clearly rejected with $\Delta\mathrm{AIC} = 30$--$37$,
+    and it gives the lowest $\linf$ ($\approx 0.660$).
+    At $\minn = 31$, M3 is not rejected ($\Delta\mathrm{AIC} < 2$); we nevertheless exclude
+    it from the final estimate because it is clearly rejected when the data extend to
+    smaller $n$.
+  \item \textbf{The uncertainty in model selection has little effect on $\linf$.}
+    At both $\minn = 15$ and $31$, all models except M3 give
+    $\linf \approx 0.661$--$0.666$.
+    The difference in $\linf$ due to the choice of model is therefore covered by the
+    spread across models adopted as the uncertainty in the next section.
+\end{enumerate}
+
+% ======================================================================
+\section{Discussion}
+\label{sec:discussion}
+% ======================================================================
+
+\subsection{\texorpdfstring{Estimate of $\linf$}{Estimate of the limit}}
+
+All results for $\minn \in \{15, 31\}$, both residue classes, the four models other than
+M3, and both statistical approaches lie in $0.661 \le \linf \le 0.666$.
+Summarizing these, we estimate
+\begin{equation}
+  \linf \approx 0.664 \pm 0.003.
+\end{equation}
+The uncertainty here is the spread across models and represents the systematic
+uncertainty of the extrapolation.
+It is larger than the interval widths of individual fits (typically
+$10^{-4}$--$10^{-3}$), so this spread, rather than the interval of a single model,
+should be regarded as the uncertainty of the result.
+
+The extrapolated value is about $0.005$ below $\ell(100) = 0.66900 \pm 0.00009$.
+Even at $n = 100$, $\ell(n)$ is still affected by finite-size corrections and remains
+far from its limit compared with the statistical error.
+The value at a finite $n$ cannot be used in place of the limit; extrapolation is
+necessary.
+
+\subsection{Limitations}
+
+\begin{enumerate}
+  \item \textbf{The true limit is not established.}
+    The value $\linf \approx 0.664$ is an extrapolation from data for $n \le 100$ that assumes the
+    family of functional forms M2--M6.
+    If corrections outside this family exist (for example, very slowly decaying
+    terms), the true limit may lie outside this range.
+    Estimates at larger $n$ are desirable.
+  \item \textbf{Possible bias common to the three methods.}
+    The three methods are mutually independent, but all are Monte Carlo estimates with
+    finite computational effort, and the possibility that they share a bias in the same
+    direction cannot be ruled out.
+    The agreement between \PTTI{} and \PTFEP{} (within about $5\times10^{-5}$), which
+    differ in configuration space, energy function, and estimator, bounds only the
+    difference between their biases, not a bias common to both.
+    A common bias is constrained directly only by the comparison with the exact values,
+    which is limited to $n \le 28$ (and the reference value at $n = 31$) and has a
+    precision of about $10^{-4}$--$3\times10^{-4}$ in $\ell$.
+    We consider a common bias of the same sign and size in two such different methods
+    unlikely, but it cannot be excluded for $n > 31$.
+  \item \textbf{Small bias of \WL.}
+    \WL{} tends to underestimate $\ell$ by about $5\times10^{-4}$ relative to the other
+    two methods.
+    The Bayesian extrapolation estimates this as the per-method bias $b_{\text{\WL}}$
+    before determining $\linf$.
+    This bias is an order of magnitude smaller than the spread of $\linf$ across models
+    (about $0.003$) and does not affect the conclusions.
+  \item \textbf{Extrapolated sweep counts.}
+    The numbers of sweeps were determined by extrapolating the empirical law for the
+    autocorrelation time obtained for $n \le 20$ up to $n = 100$.
+    Because the statistical errors are derived from the scatter among independent runs,
+    the SE itself remains valid even if the autocorrelation time is misestimated.
+    A bias from insufficient thermalization, on the other hand, does not appear in the
+    SE; we checked this point indirectly through the diagnostics (\S\ref{sec:diag}) and
+    the agreement among methods.
+\end{enumerate}
+
+% ======================================================================
+\section{Conclusion}
+% ======================================================================
+
+We estimated the logarithmic asymptotic coefficient $\ell(n)$ of the Langford numbers
+$L(n)$ up to $n = 100$ with three Monte Carlo methods based on different principles.
+In the known range $n \le 28$, \PTTI{} and \PTFEP{} agreed with the exact values within
+statistical error, while \WL{} showed signs of a small positive bias in $\ln L$.
+At $n = 31$, the weighted mean agreed with a recently reported, not yet peer-reviewed
+exact value to within 0.4 standard errors.
+In the range $31 \le n \le 100$, the three methods remained mutually consistent, and we
+obtained $\ell(100) = 0.66900 \pm 0.00009$.
+Extrapolation with five finite-size models and two statistical approaches gave
+$\linf \approx 0.664 \pm 0.003$.
+This value is stable, within the spread across models, against the choice of
+statistical approach, the functional form of the corrections, and the smallest $n$ used
+in the fit ($\minn \in \{15, 31\}$).
+Determining the limit more precisely requires extending the computation to larger $n$.
+
+The programs, parameters, and results of all units used for the Monte Carlo estimates
+are available in a public repository, so these estimates can be recomputed by third
+parties.
+
+% ======================================================================
+\begin{thebibliography}{99}
+% ======================================================================
+\bibitem{langford1958}
+C.~D. Langford,
+Problem,
+\textit{The Mathematical Gazette} \textbf{42}, 228 (1958).
+
+\bibitem{davies1959}
+R.~O. Davies,
+On Langford's problem (II),
+\textit{The Mathematical Gazette} \textbf{43}, 253--255 (1959).
+
+\bibitem{oeis}
+OEIS Foundation Inc.,
+Sequence A014552, \textit{The On-Line Encyclopedia of Integer Sequences},
+\url{https://oeis.org/A014552}.
+
+\bibitem{assarpour2017}
+A. Assarpour, A. Bar-Noy, and O. Liu,
+Counting Skolem sequences,
+arXiv:1507.00315 (2017).
+
+\bibitem{jourdelune2026}
+Jourdelune,
+Langford $L(2,31)$: exact computation (GitHub repository, 2026),
+\url{https://github.com/Jourdelune/langford31}
+(not peer reviewed; accessed 11 December 2026).
+
+\bibitem{swendsen1986}
+R.~H. Swendsen and J.-S. Wang,
+Replica Monte Carlo simulation of spin-glasses,
+\textit{Physical Review Letters} \textbf{57}, 2607--2609 (1986).
+
+\bibitem{hukushima1996}
+K. Hukushima and K. Nemoto,
+Exchange Monte Carlo method and application to spin glass simulations,
+\textit{Journal of the Physical Society of Japan} \textbf{65}, 1604--1608 (1996).
+
+\bibitem{kirkwood1935}
+J.~G. Kirkwood,
+Statistical mechanics of fluid mixtures,
+\textit{The Journal of Chemical Physics} \textbf{3}, 300--313 (1935).
+
+\bibitem{zwanzig1954}
+R.~W. Zwanzig,
+High-temperature equation of state by a perturbation method. I. Nonpolar gases,
+\textit{The Journal of Chemical Physics} \textbf{22}, 1420--1426 (1954).
+
+\bibitem{wang2001}
+F. Wang and D.~P. Landau,
+Efficient, multiple-range random walk algorithm to calculate the density of states,
+\textit{Physical Review Letters} \textbf{86}, 2050--2053 (2001).
+
+\bibitem{sokal1997}
+A.~D. Sokal,
+Monte Carlo methods in statistical mechanics: foundations and new algorithms,
+in \textit{Functional Integration: Basics and Applications},
+C. DeWitt-Morette, P. Cartier, and A. Folacci (eds.),
+NATO ASI Series B \textbf{361}, 131--192 (Plenum Press, New York, 1997).
+
+\bibitem{lam2015}
+S.~K. Lam, A. Pitrou, and S. Seibert,
+Numba: a LLVM-based Python JIT compiler,
+in \textit{Proceedings of the Second Workshop on the LLVM Compiler Infrastructure in HPC} (2015).
+
+\bibitem{akaike1974}
+H. Akaike,
+A new look at the statistical model identification,
+\textit{IEEE Transactions on Automatic Control} \textbf{19}, 716--723 (1974).
+
+\bibitem{burnham2002}
+K.~P. Burnham and D.~R. Anderson,
+\textit{Model Selection and Multimodel Inference}, 2nd ed. (Springer, 2002).
+
+\bibitem{hoffman2014}
+M.~D. Hoffman and A. Gelman,
+The No-U-Turn Sampler: adaptively setting path lengths in Hamiltonian Monte Carlo,
+\textit{Journal of Machine Learning Research} \textbf{15}, 1593--1623 (2014).
+
+\bibitem{phan2019}
+D. Phan, N. Pradhan, and M. Jankowiak,
+Composable effects for flexible and accelerated probabilistic programming in NumPyro,
+arXiv:1912.11554 (2019).
+\end{thebibliography}
+
+\end{document}

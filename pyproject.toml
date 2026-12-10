@@ -1,0 +1,42 @@
+[project]
+name = "langford-mc"
+version = "0.2.0"
+description = "Monte Carlo estimators (PT-TI, PT-FEP, Wang-Landau) for the Langford count L(n)."
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.4",
+    "numba>=0.65",
+    "click>=8.4.1",
+]
+
+[project.scripts]
+langford_mc = "langford_mc.cli:main"
+langford_mc_compare = "langford_mc.compare:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/langford_mc"]
+
+[tool.uv]
+package = true
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.mypy]
+# First-party package uses a src/ layout; tell mypy where to find it so both the
+# package and the tests can resolve `langford_mc.*`.
+mypy_path = "src"
+# numba ships no type stubs (and no PyPI numba-stubs package exists). Skip
+# following these third-party modules entirely so type checking stays usable
+# regardless of which interpreter mypy resolves against (this also avoids
+# parsing very recent numpy stubs that older mypy builds choke on).
+[[tool.mypy.overrides]]
+module = ["numba", "numba.*", "numpy", "numpy.*", "click", "click.*", "pytest"]
+ignore_missing_imports = true
+follow_imports = "skip"

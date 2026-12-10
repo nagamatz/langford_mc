@@ -1,0 +1,66 @@
+{
+  "_README": "v18 production schedule for L(n) estimation up to n=100. Per-n-range structural parameters, finalised from the n<=20 calibration (tau, SE-vs-N), the n=28..100 feasibility probe, and the K/M/window structural tuning scan. Human judgement applied on top of the scanner's mechanical recommendations (see _notes per method). This file is meant to be Git-locked and fed to schedule_orchestrator.py. Ranges are inclusive upper bounds: a given n uses the first range with n <= n_max.",
+  "_provenance": {
+    "calibration": "data/calib/scaling_report.md (tau(n) ~ exp(1.88 + 0.078 n), SE-vs-N ~ -0.5 => statistics-dominated)",
+    "probe": "data/probe/probe_report.md (PT viable to n=100; WL broke at n=100 with width=12)",
+    "tuning": "data/tune/tune_report.md (K restores PT_TI acceptance; FEP p_zero desaturates at beta_max=12; WL width=20 fixes n=100)",
+    "numba": "0.60.0 (njit RNG seeded inside njit for reproducibility, v18 fix)"
+  },
+
+  "pt_ti": {
+    "_notes": "K restores swap acceptance. Tuning recommended smallest-K-meeting-0.20, but that left n=60 at K=48 (accept_min=0.237, barely above floor); bumped to K=96 for safety margin. n=80,100 use K=96 (accept_min 0.478, 0.425). beta_max=25 kept (avg_E_top=0 everywhere => top replica reaches ground state, TI integral not truncated). n_sweeps from tau(n) law at N_eff=50, floored at 50000. save_samples=true (v1->v1.1 fix): raw E traces ARE persisted to raw_samples/ for downstream MBAR / tau post-analysis. E-trace-only, compressed; n>60 footprint is sub-GB. Original v1 had this false, which discarded the n<=60 raw data (recoverable deterministically by clearing state + rerun, since njit RNG is seeded).",
+    "base": {
+      "beta_max": 25.0,
+      "ladder_power": 1.5,
+      "n_local_per_sweep": "10n",
+      "burn_in_frac": 0.3,
+      "thinning": 50,
+      "seeds": [42, 12345, 67890, 11111, 33333],
+      "runs_per_seed": 4,
+      "save_samples": true
+    },
+    "ranges": [
+      {"n_max": 28,  "K": 48, "n_sweeps": 50000},
+      {"n_max": 60,  "K": 96, "n_sweeps": 70000},
+      {"n_max": 80,  "K": 96, "n_sweeps": 333000},
+      {"n_max": 100, "K": 96, "n_sweeps": 1585000}
+    ]
+  },
+
+  "pt_fep": {
+    "_notes": "M=48 holds acceptance to n=100 (accept_min=0.564 at beta_max=12). beta_max LOWERED to 12 (from the 20 baseline): the tuning beta_max scan showed p_zero desaturates from 1.0 only at beta_max=12 (n=28:0.995, n=60:0.975, n=100:0.927), i.e. the beta=inf factor only carries real weight there. At n=28 the smallest |OEIS Δ| occurred at beta_max=12 (M=32, Δ=-0.014), weakly supporting that beta_max>=20 was masking bias. n_sweeps from tau(n) law (FEP fit) at N_eff=50. save_samples=true (v1->v1.1 fix): raw E traces persisted for MBAR/tau analysis (n<=60 raw lost in original v1; recoverable by state-clear + rerun).",
+    "base": {
+      "ladder_power": 1.5,
+      "n_local_per_sweep": "10n",
+      "burn_in_frac": 0.3,
+      "thinning": 50,
+      "seeds": [42, 12345, 67890, 11111, 33333],
+      "runs_per_seed": 4,
+      "save_samples": true
+    },
+    "ranges": [
+      {"n_max": 28,  "M": 48, "beta_max": 12.0, "n_sweeps": 50000},
+      {"n_max": 60,  "M": 48, "beta_max": 12.0, "n_sweeps": 50000},
+      {"n_max": 80,  "M": 48, "beta_max": 12.0, "n_sweeps": 172000},
+      {"n_max": 100, "M": 48, "beta_max": 12.0, "n_sweeps": 690000}
+    ]
+  },
+
+  "wl": {
+    "_notes": "width=12/overlap=4 healthy to n=80 (invalid_frac=0, 54s/walker, fastest). At n=100 width=12 breaks (invalid_frac=0.62). Scanner recommended 12/6 (invalid_frac=0 but 86s/walker, 16 windows); OVERRIDDEN to width=20/overlap=8 which is also invalid_frac=0 but faster (73s/walker) AND fewer windows (8) => less stitch-error accumulation. walkers=32 production count.",
+    "base": {
+      "flat_frac": 0.90,
+      "check_sweeps": 300,
+      "lnf_final": 1e-7,
+      "descend_budget": 0,
+      "max_steps": 4000000000,
+      "walkers": 32,
+      "base_seed": 20260523,
+      "seed_stride": 1009
+    },
+    "ranges": [
+      {"n_max": 80,  "width": 12, "overlap": 4},
+      {"n_max": 100, "width": 20, "overlap": 8}
+    ]
+  }
+}
